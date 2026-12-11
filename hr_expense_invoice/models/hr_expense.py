@@ -40,9 +40,10 @@ class HrExpense(models.Model):
                 {
                     "product_id": self.product_id.id,
                     "name": self.name,
-                    # Odoo considers always the amount taxes included, we need to take
-                    # the base amount and quantity = 1
-                    "price_unit": self.untaxed_amount_currency,
+                    # Use total amount so Odoo performs the tax split once
+                    # from the original total, avoiding rounding errors
+                    # from re-taxing an already-rounded untaxed base.
+                    "price_unit": self.total_amount_currency,
                     "quantity": 1,
                     "account_id": self.account_id.id,
                     "analytic_distribution": self.analytic_distribution,

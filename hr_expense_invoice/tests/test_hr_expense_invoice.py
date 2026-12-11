@@ -320,3 +320,114 @@ class TestHrExpenseInvoice(TestExpenseCommon):
         )
         sheet.account_move_ids |= dummy_move
         sheet._reconcile_ap_moves()
+
+    def test_expense_create_invoice_with_tax_21pct(self):
+        """Regression test: vendor bill total must match expense total with 21% tax."""
+        tax_21 = self.env["account.tax"].create(
+            {
+                "name": "Purchase Tax 21%",
+                "type_tax_use": "purchase",
+                "amount": 21,
+                "amount_type": "percent",
+            }
+        )
+        expense = self.env["hr.expense"].create(
+            {
+                "name": "Expense with 21% tax",
+                "employee_id": self.expense_employee.id,
+                "product_id": self.product_a.id,
+                "total_amount_currency": 10.00,
+                "tax_ids": [(4, tax_21.id)],
+            }
+        )
+        self._action_submit_expenses(expense)
+        expense.action_expense_create_invoice()
+        invoice = expense.invoice_id
+        invoice.partner_id = self.partner_a
+        invoice.action_post()
+        self.assertEqual(
+            expense.total_amount_currency,
+            invoice.amount_total,
+            "Vendor bill total must match expense total exactly",
+        )
+
+    def test_expense_create_invoice_with_various_tax_rates(self):
+        """Regression test: bill total must match expense for various tax rates."""
+        tax_rates = [6, 10, 18, 21]
+        for rate in tax_rates:
+            with self.subTest(tax_rate=rate):
+                tax = self.env["account.tax"].create(
+                    {
+                        "name": f"Purchase Tax {rate}%",
+                        "type_tax_use": "purchase",
+                        "amount": rate,
+                        "amount_type": "percent",
+                    }
+                )
+                expense = self.env["hr.expense"].create(
+                    {
+                        "name": f"Expense with {rate}% tax",
+                        "employee_id": self.expense_employee.id,
+                        "product_id": self.product_a.id,
+                        "total_amount_currency": 10.00,
+                        "tax_ids": [(4, tax.id)],
+                    }
+                )
+                self._action_submit_expenses(expense)
+                expense.action_expense_create_invoice()
+                invoice = expense.invoice_id
+                invoice.partner_id = self.partner_a
+                invoice.action_post()
+                self.assertEqual(
+                    expense.total_amount_currency,
+                    invoice.amount_total,
+                    f"Vendor bill total must match expense total for {rate}% tax",
+                )
+
+    def test_expense_create_invoice_multi_line(self):
+        """Regression test: multi-line expenses must not compound rounding errors."""
+        tax_21 = self.env["account.tax"].create(
+            {
+                "name": "Purchase Tax 21%",
+                "type_tax_use": "purchase",
+                "amount": 21,
+                "amount_type": "percent",
+            }
+        )
+        expense1 = self.env["hr.expense"].create(
+            {
+                "name": "Expense 1 with tax",
+                "employee_id": self.expense_employee.id,
+                "product_id": self.product_a.id,
+                "total_amount_currency": 10.00,
+                "tax_ids": [(4, tax_21.id)],
+            }
+        )
+        expense2 = self.env["hr.expense"].create(
+            {
+                "name": "Expense 2 with tax",
+                "employee_id": self.expense_employee.id,
+                "product_id": self.product_a.id,
+                "total_amount_currency": 15.00,
+                "tax_ids": [(4, tax_21.id)],
+            }
+        )
+        self._action_submit_expenses(expense1 + expense2)
+        expense1.action_expense_create_invoice()
+        expense2.action_expense_create_invoice()
+        invoice1 = expense1.invoice_id
+        invoice1.partner_id = self.partner_a
+        invoice1.action_post()
+        invoice2 = expense2.invoice_id
+        invoice2.partner_id = self.partner_a
+        invoice2.action_post()
+        self.assertEqual(
+            expense1.total_amount_currency,
+            invoice1.amount_total,
+            "Bill 1 total must match expense 1 total",
+        )
+        self.assertEqual(
+            expense2.total_amount_currency,
+            invoice2.amount_total,
+            "Bill 2 total must match expense 2 total",
+        )
