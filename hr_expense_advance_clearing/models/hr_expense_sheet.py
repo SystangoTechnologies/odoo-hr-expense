@@ -4,7 +4,7 @@
 import ast
 
 from odoo import Command, api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tools import float_compare, float_is_zero
 
 
@@ -101,6 +101,67 @@ class HrExpenseSheet(models.Model):
     def _get_product_advance(self):
         return self.env.ref("hr_expense_advance_clearing.product_emp_advance", False)
 
+    def _compute_exchange_difference(self):
+        """Compute exchange difference for multi-currency advance clearing.
+
+        Aggregates all expense amounts in company currency, compares to the
+        advance residual in company currency, and returns a single exchange
+        difference amount.
+
+        Returns:
+            dict: {
+                'amount': float (company currency, positive = gain, negative = loss),
+                'account_id': int (gain/loss account id),
+                'currency_id': int (expense currency id, if different from company currency)
+            }
+            or None if no exchange difference or not a multi-currency clearing.
+        """
+        self.ensure_one()
+        if not self.advance_sheet_id:
+            return None
+
+        company_currency = self.company_id.currency_id
+        expense_currency = self.currency_id
+
+        # If same currency, no exchange difference
+        if expense_currency == company_currency:
+            return None
+
+        # Get the gain/loss account from company configuration
+        exchange_journal = self.company_id.currency_exchange_journal_id
+        if not exchange_journal or not exchange_journal.default_account_id:
+            raise UserError(
+                self.env._(
+                    "Currency exchange journal or default account not configured for company %(company)s. "
+                    "Please configure it in Accounting Settings to enable multi-currency advance clearing.",
+                    company=self.company_id.name,
+                )
+            )
+
+        # Aggregate all expense amounts in company currency
+        total_expense_company = 0.0
+        for expense in self.expense_line_ids:
+            total_expense_company += expense.total_amount
+
+        # Get advance residual in company currency
+        advance_residual = self.advance_sheet_residual
+
+        # Compute the exchange difference
+        # The difference is: (what we owe employee in company currency) - (advance residual in company currency)
+        # If positive: we have an exchange gain (credit side)
+        # If negative: we have an exchange loss (debit side)
+        exchange_diff = advance_residual - total_expense_company
+
+        # Check if the difference is significant (within rounding tolerance)
+        if float_is_zero(exchange_diff, precision_rounding=company_currency.rounding):
+            return None
+
+        return {
+            'amount': exchange_diff,
+            'account_id': exchange_journal.default_account_id.id,
+            'currency_id': expense_currency.id,
+        }
+
     @api.depends("account_move_ids.line_ids.amount_residual")
     def _compute_clearing_residual(self):
         for sheet in self:
@@ -138,47 +199,49 @@ class HrExpenseSheet(models.Model):
         for sheet in self:
             if not sheet.advance_sheet_id:
                 continue
-            amount_residual_bf_reconcile = sheet.advance_sheet_residual
-            advance_residual = float_compare(
-                amount_residual_bf_reconcile,
-                sheet.total_amount,
-                precision_rounding=sheet.currency_id.rounding,
-            )
-            move_lines = (
-                sheet.account_move_ids.line_ids
-                | sheet.advance_sheet_id.account_move_ids.line_ids
-            )
-            emp_advance = sheet._get_product_advance()
-            account_id = emp_advance.property_account_expense_id.id
-            adv_move_lines = (
-                self.env["account.move.line"]
-                .sudo()
-                .search(
-                    [
-                        ("id", "in", move_lines.ids),
-                        ("account_id", "=", account_id),
-                        ("reconciled", "=", False),
-                    ]
+            # Wrap reconciliation in atomic transaction to prevent tier validation deadlock
+            with self.env.cr.savepoint():
+                amount_residual_bf_reconcile = sheet.advance_sheet_residual
+                advance_residual = float_compare(
+                    amount_residual_bf_reconcile,
+                    sheet.total_amount,
+                    precision_rounding=sheet.currency_id.rounding,
                 )
-            )
-            adv_move_lines.reconcile()
-            # Update state on clearing advance when advance residual > total amount
-            if advance_residual != -1:
-                sheet.write(
-                    {
-                        "state": "done",
-                    }
+                move_lines = (
+                    sheet.account_move_ids.line_ids
+                    | sheet.advance_sheet_id.account_move_ids.line_ids
                 )
-            # Update amount residual and state when advance residual < total amount
-            else:
-                sheet.write(
-                    {
-                        "state": "post",
-                        "payment_state": "not_paid",
-                        "amount_residual": sheet.total_amount
-                        - amount_residual_bf_reconcile,
-                    }
+                emp_advance = sheet._get_product_advance()
+                account_id = emp_advance.property_account_expense_id.id
+                adv_move_lines = (
+                    self.env["account.move.line"]
+                    .sudo()
+                    .search(
+                        [
+                            ("id", "in", move_lines.ids),
+                            ("account_id", "=", account_id),
+                            ("reconciled", "=", False),
+                        ]
+                    )
                 )
+                adv_move_lines.reconcile()
+                # Update state on clearing advance when advance residual > total amount
+                if advance_residual != -1:
+                    sheet.write(
+                        {
+                            "state": "done",
+                        }
+                    )
+                # Update amount residual and state when advance residual < total amount
+                else:
+                    sheet.write(
+                        {
+                            "state": "post",
+                            "payment_state": "not_paid",
+                            "amount_residual": sheet.total_amount
+                            - amount_residual_bf_reconcile,
+                        }
+                    )
         return res
 
     def _get_move_line_vals(self):
@@ -187,6 +250,11 @@ class HrExpenseSheet(models.Model):
         advance_to_clear = self.advance_sheet_residual
         emp_advance = self._get_product_advance()
         account_advance = emp_advance.property_account_expense_id
+        company_currency = self.company_id.currency_id
+
+        # Compute exchange difference on aggregate balance before processing lines
+        exchange_diff = self._compute_exchange_difference()
+
         for expense in self.expense_line_ids:
             move_line_name = (
                 f"{expense.employee_id.name}: {expense.name.splitlines()[0][:64]}"
@@ -247,6 +315,55 @@ class HrExpenseSheet(models.Model):
             if payable_move_line:
                 move_line_values.append(payable_move_line)
             move_line_vals.extend(move_line_values)
+
+        # Add exchange difference line if applicable
+        if exchange_diff:
+            exchange_amount = exchange_diff['amount']
+            exchange_account_id = exchange_diff['account_id']
+            move_line_name = f"{self.employee_id.name}: Exchange Rate Adjustment"
+
+            # Compute debit/credit for exchange difference
+            # If exchange_diff > 0 (gain): credit exchange gain account
+            # If exchange_diff < 0 (loss): debit exchange loss account
+            if exchange_amount > 0:
+                # Exchange gain - credit the exchange gain/loss account
+                exchange_line = {
+                    'name': move_line_name,
+                    'account_id': exchange_account_id,
+                    'credit': exchange_amount,
+                    'debit': 0.0,
+                    'partner_id': self.employee_id.sudo().work_contact_id.id,
+                    'amount_currency': 0.0,
+                    'currency_id': company_currency.id,
+                }
+            else:
+                # Exchange loss - debit the exchange gain/loss account
+                exchange_line = {
+                    'name': move_line_name,
+                    'account_id': exchange_account_id,
+                    'debit': abs(exchange_amount),
+                    'credit': 0.0,
+                    'partner_id': self.employee_id.sudo().work_contact_id.id,
+                    'amount_currency': 0.0,
+                    'currency_id': company_currency.id,
+                }
+            move_line_vals.append(exchange_line)
+
+        # Verify that lines balance before returning
+        total_debit = sum(line.get('debit', 0.0) for line in move_line_vals)
+        total_credit = sum(line.get('credit', 0.0) for line in move_line_vals)
+        if not float_is_zero(
+            total_debit - total_credit, precision_rounding=company_currency.rounding
+        ):
+            raise UserError(
+                self.env._(
+                    "Journal entry lines do not balance. Total debit: %(debit)s, "
+                    "Total credit: %(credit)s. Please check expense amounts and exchange rates.",
+                    debit=total_debit,
+                    credit=total_credit,
+                )
+            )
+
         return move_line_vals
 
     def _prepare_bills_vals(self):
