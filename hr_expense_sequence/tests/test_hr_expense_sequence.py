@@ -2,6 +2,7 @@
 #                       Pedro M. Baeza <pedro.baeza@serviciosbaeza.com>
 # License AGPL-3.0 or later (http://www.gnu.org/licenses/agpl).
 
+from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase
 
 
@@ -35,12 +36,16 @@ class TestHrExpenseSequence(TransactionCase):
         sheet1 = self.expense_sheet_model.create(
             {"name": "Expense Report", "employee_id": self.employee.id}
         )
-        self.assertNotEqual(sheet1.number, "/")
+        self.assertNotEqual(
+            sheet1.number, "/", "Sequence number should not be '/' after creation"
+        )
         # Test send number '/'
         sheet2 = self.expense_sheet_model.create(
             {"name": "Expense Report", "employee_id": self.employee.id, "number": "/"}
         )
-        self.assertNotEqual(sheet2.number, "/")
+        self.assertNotEqual(
+            sheet2.number, "/", "Sequence number should not be '/' after creation"
+        )
         # Test send number 'EX1'
         sheet_manual_number = self.expense_sheet_model.create(
             {"name": "Expense Report", "employee_id": self.employee.id, "number": "EX1"}
@@ -50,4 +55,28 @@ class TestHrExpenseSequence(TransactionCase):
         sheet2.number = "/"
         expense2 = sheet2.copy()
         expense_number_2 = expense2.number
-        self.assertNotEqual(sheet2.number, expense_number_2)
+        self.assertNotEqual(
+            sheet2.number,
+            expense_number_2,
+            "Copied expense sheet should have a different sequence number",
+        )
+        self.assertTrue(
+            expense2.number.startswith("EX"),
+            "Copied expense sheet should have a valid EX-prefixed sequence number",
+        )
+
+    def test_create_sequence_missing(self):
+        """Test creating expense sheet raises UserError when sequence is missing."""
+        # Delete the sequence to simulate it being missing
+        sequence = self.env["ir.sequence"].search([("code", "=", "hr.expense.sheet")])
+        sequence.unlink()
+        # Attempting to create an expense sheet should raise UserError
+        with self.assertRaises(UserError) as cm:
+            self.expense_sheet_model.create(
+                {"name": "Expense Report", "employee_id": self.employee.id}
+            )
+        self.assertIn(
+            "sequence",
+            str(cm.exception).lower(),
+            "Error message should mention sequence",
+        )
