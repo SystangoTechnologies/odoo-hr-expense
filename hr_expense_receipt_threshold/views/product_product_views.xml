@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo>
+    <record id="product_product_expense_form_view" model="ir.ui.view">
+        <field name="name">product.product.expense.form.inherit</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_normal_form_view" />
+        <field name="arch" type="xml">
+            <field name="can_be_expensed" position="after">
+                <field
+                    name="receipt_threshold"
+                    attrs="{'invisible': [('can_be_expensed', '=', False)]}"
+                />
+            </field>
+        </field>
+    </record>
+</odoo>

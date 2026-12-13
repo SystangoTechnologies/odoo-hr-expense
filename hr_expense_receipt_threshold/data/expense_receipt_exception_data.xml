@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo noupdate="1">
+    <record id="excep_receipt_threshold" model="exception.rule">
+        <field name="name">Receipt required above threshold</field>
+        <field name="description">Expense line requires a receipt when amount meets or exceeds the product's receipt threshold</field>
+        <field name="sequence">50</field>
+        <field name="model">hr.expense</field>
+        <field name="code"><![CDATA[
+if self.product_id.receipt_threshold > 0 and self.total_amount >= self.product_id.receipt_threshold:
+    if not self.message_main_attachment_id:
+        failed = True
+]]></field>
+        <field name="active" eval="False" />
+    </record>
+</odoo>
