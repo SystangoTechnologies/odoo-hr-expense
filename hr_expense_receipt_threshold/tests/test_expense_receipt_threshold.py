@@ -113,3 +113,77 @@ class TestExpenseReceiptThreshold(TransactionCase):
             }
         )
         self.assertIsNotNone(sheet.action_submit_sheet())
+
+    def test_expense_above_threshold_with_attachment_submits(self):
+        """Expense above threshold with attachment should submit."""
+        self.exception_rule.active = True
+        attachment = self.env["ir.attachment"].create(
+            {
+                "name": "receipt.pdf",
+                "datas": "VGhpcyBpcyBhIHRlc3QgcmVjZWlwdA==",
+                "res_model": "hr.expense",
+            }
+        )
+        expense_line = self.ExpenseLine.create(
+            {
+                "employee_id": self.employee_id.id,
+                "name": "Parking fee",
+                "product_id": self.expense_product.id,
+                "total_amount": 25.0,
+                "date": self.date_expense,
+            }
+        )
+        attachment.res_id = expense_line.id
+        expense_line.message_main_attachment_id = attachment
+        sheet = self.ExpenseSheet.create(
+            {
+                "employee_id": self.employee_id.id,
+                "name": "Test Expense Sheet",
+                "expense_line_ids": [Command.link(expense_line.id)],
+            }
+        )
+        self.assertIsNone(sheet.action_submit_sheet())
+
+    def test_product_zero_threshold_requires_receipt(self):
+        """Product with threshold 0 should always require receipt."""
+        self.exception_rule.active = True
+        sheet = self.ExpenseSheet.create(
+            {
+                "employee_id": self.employee_id.id,
+                "name": "Test Expense Sheet",
+                "expense_line_ids": [
+                    Command.create(
+                        {
+                            "employee_id": self.employee_id.id,
+                            "name": "Travel expense",
+                            "product_id": self.expense_product_zero.id,
+                            "total_amount": 5.0,
+                            "date": self.date_expense,
+                        },
+                    )
+                ],
+            }
+        )
+        self.assertIsNotNone(sheet.action_submit_sheet())
+
+    def test_deactivated_rule_allows_all(self):
+        """Deactivating the exception rule should allow all expenses."""
+        self.exception_rule.active = False
+        sheet = self.ExpenseSheet.create(
+            {
+                "employee_id": self.employee_id.id,
+                "name": "Test Expense Sheet",
+                "expense_line_ids": [
+                    Command.create(
+                        {
+                            "employee_id": self.employee_id.id,
+                            "name": "Parking fee",
+                            "product_id": self.expense_product.id,
+                            "total_amount": 50.0,
+                            "date": self.date_expense,
+                        },
+                    )
+                ],
+            }
+        )
+        self.assertIsNone(sheet.action_submit_sheet())
