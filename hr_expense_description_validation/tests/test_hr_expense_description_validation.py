@@ -85,7 +85,7 @@ class TestHrExpenseDescriptionValidation(TestExpenseCommon):
             sheet.action_submit_sheet()
         self.assertIn("too short", str(context.exception))
         # Verify whitespace was stripped by checking length shown in error
-        self.assertIn("(4 characters", str(context.exception))
+        self.assertIn("(4 chars", str(context.exception))
 
     def test_multiple_short_descriptions_listed_in_error(self):
         """Test that all failing expenses are listed in the error message."""
@@ -148,4 +148,4 @@ class TestHrExpenseDescriptionValidation(TestExpenseCommon):
         with self.assertRaises(UserError) as context:
             sheet.action_submit_sheet()
         self.assertIn("too short", str(context.exception))
-        self.assertIn("(14 characters", str(context.exception))
+        self.assertIn("(14 chars", str(context.exception))
