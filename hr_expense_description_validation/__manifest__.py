@@ -7,7 +7,7 @@
     "version": "18.0.1.0.0",
     "development_status": "Alpha",
     "category": "Human Resources/Expenses",
-    "website": "https://github.com/SystangoTechnologies/odoo-hr-expense",
+    "website": "https://github.com/OCA/hr-expense",
     "author": "Systango Technologies, Odoo Community Association (OCA)",
     "license": "AGPL-3",
     "application": False,

@@ -33,10 +33,10 @@ class HrExpenseSheet(models.Model):
                 expense_list = "\n".join(
                     [
                         _(
-                            "- '%s' (%d characters, minimum: %d)",
-                            exp["name"],
-                            exp["length"],
-                            exp["minimum"],
+                            "- '%(name)s' (%(length)d chars, min: %(minimum)d)",
+                            name=exp["name"],
+                            length=exp["length"],
+                            minimum=exp["minimum"],
                         )
                         for exp in short_expenses
                     ]
