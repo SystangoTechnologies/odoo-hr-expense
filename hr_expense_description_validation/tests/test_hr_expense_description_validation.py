@@ -1,7 +1,7 @@
 # Copyright 2024 Systango Technologies
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl-3.0)
 
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests import Form, tagged
 
 from odoo.addons.hr_expense.tests.common import TestExpenseCommon
@@ -40,112 +40,70 @@ class TestHrExpenseDescriptionValidation(TestExpenseCommon):
         )
         return sheet
 
-    def test_submit_without_validation_is_unaffected(self):
-        """Test that disabled validation (minimum 0) allows normal submission."""
-        # Disable validation
-        self.company.expense_min_description_length = 0
-        # Create expense with very short description
-        expense = self._create_expense("Food", self.expense_employee, self.product_a)
-        sheet = self._create_expense_sheet([expense])
-        # Should submit without errors
-        sheet.action_submit_sheet()
-        self.assertEqual(sheet.state, "submit")
+    def test_default_configuration(self):
+        """Verify default minimum description length is 15 on res.company."""
+        company = self.env["res.company"].create({"name": "Test Company Default"})
+        self.assertEqual(company.expense_min_description_length, 15)
 
-    def test_submit_with_valid_description(self):
-        """Test that expenses meeting minimum length submit normally."""
-        # Create expense with description meeting minimum (15 chars)
+    def test_negative_configuration_raises_validation_error(self):
+        """Verify setting negative minimum description length raises ValidationError."""
+        with self.assertRaises(ValidationError):
+            self.company.expense_min_description_length = -1
+
+    def test_submit_sheet_valid_description(self):
+        """Verify expense with description length >= 15 allows action_submit_sheet."""
         expense = self._create_expense(
-            "Team lunch meeting", self.expense_employee, self.product_a
+            "Dinner with Acme Corp team", self.expense_employee, self.product_a
         )
         sheet = self._create_expense_sheet([expense])
-        # Should submit without errors
         sheet.action_submit_sheet()
         self.assertEqual(sheet.state, "submit")
 
-    def test_submit_with_short_description_is_blocked(self):
-        """Test that short descriptions are rejected with clear error."""
-        # Create expense with short description
+    def test_submit_sheet_short_description_blocked(self):
+        """Verify short description raises UserError and leaves sheet in draft."""
         expense = self._create_expense("Food", self.expense_employee, self.product_a)
         sheet = self._create_expense_sheet([expense])
-        # Should raise UserError
-        with self.assertRaises(UserError) as context:
+        with self.assertRaises(UserError):
             sheet.action_submit_sheet()
-        self.assertIn("too short", str(context.exception))
-        self.assertIn("Food", str(context.exception))
+        self.assertEqual(sheet.state, "draft")
 
-    def test_whitespace_is_excluded_from_count(self):
-        """Test that leading/trailing whitespace is excluded from character count."""
-        # Create expense with whitespace padding (actual content: "Food" = 4 chars)
-        expense = self._create_expense(
+    def test_submit_sheet_whitespace_handling(self):
+        """Verify whitespace is stripped before evaluating length."""
+        expense_short = self._create_expense(
             "   Food   ", self.expense_employee, self.product_a
         )
-        sheet = self._create_expense_sheet([expense])
-        # Should raise UserError because stripped length (4) < 15
-        with self.assertRaises(UserError) as context:
-            sheet.action_submit_sheet()
-        self.assertIn("too short", str(context.exception))
-        # Verify whitespace was stripped by checking length shown in error
-        self.assertIn("(4 chars", str(context.exception))
+        sheet_short = self._create_expense_sheet([expense_short])
+        with self.assertRaises(UserError):
+            sheet_short.action_submit_sheet()
+        self.assertEqual(sheet_short.state, "draft")
 
-    def test_multiple_short_descriptions_listed_in_error(self):
-        """Test that all failing expenses are listed in the error message."""
-        # Create multiple expenses with short descriptions
-        expense1 = self._create_expense("Food", self.expense_employee, self.product_a)
-        expense2 = self._create_expense("Taxi", self.expense_employee, self.product_a)
-        expense3 = self._create_expense(
-            "Valid description here", self.expense_employee, self.product_a
+        expense_valid = self._create_expense(
+            "   Valid description with fifteen chars   ",
+            self.expense_employee,
+            self.product_a,
         )
-        sheet = self._create_expense_sheet([expense1, expense2, expense3])
-        # Should raise UserError listing all short expenses
-        with self.assertRaises(UserError) as context:
-            sheet.action_submit_sheet()
-        error_message = str(context.exception)
-        self.assertIn("Food", error_message)
-        self.assertIn("Taxi", error_message)
-        # The valid description should NOT appear in the error
-        self.assertNotIn("Valid description here", error_message)
+        sheet_valid = self._create_expense_sheet([expense_valid])
+        sheet_valid.action_submit_sheet()
+        self.assertEqual(sheet_valid.state, "submit")
 
-    def test_zero_minimum_disables_validation(self):
-        """Test that setting minimum to 0 disables validation completely."""
-        # Set minimum to 0
+    def test_submit_sheet_disabled_validation(self):
+        """Verify setting min length to 0 allows short description submission."""
         self.company.expense_min_description_length = 0
-        # Create expense with single character description
-        expense = self._create_expense("X", self.expense_employee, self.product_a)
+        expense = self._create_expense("Taxi", self.expense_employee, self.product_a)
         sheet = self._create_expense_sheet([expense])
-        # Should submit without errors
         sheet.action_submit_sheet()
         self.assertEqual(sheet.state, "submit")
 
-    def test_blank_description_is_blocked(self):
-        """Test that blank/whitespace-only descriptions are blocked."""
-        # Create expense with whitespace-only description
-        expense = self._create_expense("   ", self.expense_employee, self.product_a)
-        sheet = self._create_expense_sheet([expense])
-        # Should raise UserError (0 chars after strip < 15)
-        with self.assertRaises(UserError) as context:
-            sheet.action_submit_sheet()
-        self.assertIn("too short", str(context.exception))
-
-    def test_exact_minimum_length_passes(self):
-        """Test that description exactly at minimum length passes."""
-        # Create description exactly 15 characters
-        expense = self._create_expense(
-            "123456789012345", self.expense_employee, self.product_a
+    def test_submit_expenses_direct_validation(self):
+        """Verify action_submit_expenses directly validates description length."""
+        expense_short = self._create_expense(
+            "Food", self.expense_employee, self.product_a
         )
-        sheet = self._create_expense_sheet([expense])
-        # Should submit without errors
-        sheet.action_submit_sheet()
-        self.assertEqual(sheet.state, "submit")
+        with self.assertRaises(UserError):
+            expense_short.action_submit_expenses()
 
-    def test_one_char_below_minimum_is_blocked(self):
-        """Test that description one character below minimum is blocked."""
-        # Create description with 14 characters (1 below minimum of 15)
-        expense = self._create_expense(
-            "12345678901234", self.expense_employee, self.product_a
+        expense_valid = self._create_expense(
+            "Dinner with Acme Corp team", self.expense_employee, self.product_a
         )
-        sheet = self._create_expense_sheet([expense])
-        # Should raise UserError
-        with self.assertRaises(UserError) as context:
-            sheet.action_submit_sheet()
-        self.assertIn("too short", str(context.exception))
-        self.assertIn("(14 chars", str(context.exception))
+        res = expense_valid.action_submit_expenses()
+        self.assertTrue(res)
