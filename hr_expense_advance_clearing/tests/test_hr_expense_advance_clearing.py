@@ -496,3 +496,31 @@ class TestHrExpenseAdvanceClearing(TestExpenseCommon):
             domain + [("id", "in", reports.ids)]
         )
         self.assertEqual(sheets, normal_report)
+
+    def test_advance_flag_filtering(self):
+        """Flipping advance flag moves report between menu domains."""
+        report = self._create_expense_sheet(
+            "Test Flag", self.expense_employee, self.product_a, 500.0, advance=False
+        )
+        action_adv = self.env.ref(
+            "hr_expense_advance_clearing.action_my_hr_advance_sheet"
+        )
+        action_exp = self.env.ref(
+            "hr_expense_advance_clearing.action_my_hr_expense_sheet"
+        )
+        d_adv = (
+            ast.literal_eval(action_adv.domain)
+            if isinstance(action_adv.domain, str)
+            else (action_adv.domain or [])
+        )
+        d_exp = (
+            ast.literal_eval(action_exp.domain)
+            if isinstance(action_exp.domain, str)
+            else (action_exp.domain or [])
+        )
+        sheets = self.env["hr.expense.sheet"]
+        self.assertEqual(sheets.search(d_exp + [("id", "=", report.id)]), report)
+        self.assertFalse(sheets.search(d_adv + [("id", "=", report.id)]))
+        report.advance = True
+        self.assertEqual(sheets.search(d_adv + [("id", "=", report.id)]), report)
+        self.assertFalse(sheets.search(d_exp + [("id", "=", report.id)]))
