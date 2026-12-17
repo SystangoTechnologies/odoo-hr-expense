@@ -2,6 +2,13 @@ To use this module, you must configure product "Employee Advance" with
 account type = Current Asset and check Allow Reconciliation. After that,
 you can step following:
 
+**Menus**
+
+Under Expenses \> My Expenses:
+
+- **Advances**: shows advance reports.
+- **Expenses**: shows normal reports.
+
 **Create an Employee Advance**
 
 1.  Go to Expenses \> My Expenses \> Advances
