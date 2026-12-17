@@ -1,0 +1,2 @@
+- Systango Technologies:
+  - Platform Admin
