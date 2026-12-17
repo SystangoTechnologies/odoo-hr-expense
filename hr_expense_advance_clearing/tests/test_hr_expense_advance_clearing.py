@@ -524,3 +524,39 @@ class TestHrExpenseAdvanceClearing(TestExpenseCommon):
         report.advance = True
         self.assertEqual(sheets.search(d_adv + [("id", "=", report.id)]), report)
         self.assertFalse(sheets.search(d_exp + [("id", "=", report.id)]))
+
+    def test_menu_domain_mapping(self):
+        """Verify action domains and contexts for Advances and Expenses actions."""
+        action_adv = self.env.ref(
+            "hr_expense_advance_clearing.action_my_hr_advance_sheet"
+        )
+        d_adv = action_adv.domain
+        domain_adv = (
+            ast.literal_eval(d_adv) if isinstance(d_adv, str) else (d_adv or [])
+        )
+        c_adv = action_adv.context
+        context_adv = (
+            ast.literal_eval(c_adv) if isinstance(c_adv, str) else (c_adv or {})
+        )
+        tuples_adv = [
+            tuple(x) if isinstance(x, list | tuple) else x for x in domain_adv
+        ]
+        self.assertIn(("advance", "=", True), tuples_adv)
+        self.assertEqual(context_adv.get("default_advance"), True)
+
+        action_exp = self.env.ref(
+            "hr_expense_advance_clearing.action_my_hr_expense_sheet"
+        )
+        d_exp = action_exp.domain
+        domain_exp = (
+            ast.literal_eval(d_exp) if isinstance(d_exp, str) else (d_exp or [])
+        )
+        c_exp = action_exp.context
+        context_exp = (
+            ast.literal_eval(c_exp) if isinstance(c_exp, str) else (c_exp or {})
+        )
+        tuples_exp = [
+            tuple(x) if isinstance(x, list | tuple) else x for x in domain_exp
+        ]
+        self.assertIn(("advance", "=", False), tuples_exp)
+        self.assertEqual(context_exp.get("default_advance"), False)
