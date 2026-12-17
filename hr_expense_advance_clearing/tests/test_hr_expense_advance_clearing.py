@@ -468,3 +468,31 @@ class TestHrExpenseAdvanceClearing(TestExpenseCommon):
             domain + [("id", "in", reports.ids)]
         )
         self.assertEqual(sheets, advance_report)
+
+    def test_expenses_menu_filter(self):
+        """Expenses menu domain filters only normal expense reports."""
+        advance_report = self._create_expense_sheet(
+            "Test Advance Menu",
+            self.expense_employee,
+            self.emp_advance,
+            500.0,
+            advance=True,
+        )
+        normal_report = self._create_expense_sheet(
+            "Test Expense Menu",
+            self.expense_employee,
+            self.product_a,
+            500.0,
+            advance=False,
+        )
+        action = self.env.ref("hr_expense_advance_clearing.action_my_hr_expense_sheet")
+        domain = (
+            ast.literal_eval(action.domain)
+            if isinstance(action.domain, str)
+            else (action.domain or [])
+        )
+        reports = advance_report | normal_report
+        sheets = self.env["hr.expense.sheet"].search(
+            domain + [("id", "in", reports.ids)]
+        )
+        self.assertEqual(sheets, normal_report)
