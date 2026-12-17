@@ -2,6 +2,8 @@
 # Copyright 2024 Tecnativa - Víctor Martínez
 # License AGPL-3.0 or later (http://www.gnu.org/licenses/agpl).
 
+import ast
+
 from odoo import fields
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import Form, tagged
@@ -78,8 +80,10 @@ class TestHrExpenseAdvanceClearing(TestExpenseCommon):
     def _create_expense_sheet(
         self, description, employee, product, amount, advance=False
     ):
-        expense = self._create_expense(
-            self, description, employee, product, amount, advance
+        expense = (
+            self._create_expense(self, description, employee, product, amount, advance)
+            if isinstance(self, type)
+            else self._create_expense(description, employee, product, amount, advance)
         )
         # Add expense to expense sheet
         expense_sheet = self.env["hr.expense.sheet"].create(
@@ -436,3 +440,31 @@ class TestHrExpenseAdvanceClearing(TestExpenseCommon):
         self.assertNotEqual(payment.state, "draft")
         self.assertTrue(all(payable_lines.mapped("reconciled")))
         self.assertEqual(clearing_move.amount_residual, 0.0)
+
+    def test_advances_menu_filter(self):
+        """Advances menu domain filters only advance reports."""
+        advance_report = self._create_expense_sheet(
+            "Test Advance Menu",
+            self.expense_employee,
+            self.emp_advance,
+            500.0,
+            advance=True,
+        )
+        normal_report = self._create_expense_sheet(
+            "Test Expense Menu",
+            self.expense_employee,
+            self.product_a,
+            500.0,
+            advance=False,
+        )
+        action = self.env.ref("hr_expense_advance_clearing.action_my_hr_advance_sheet")
+        domain = (
+            ast.literal_eval(action.domain)
+            if isinstance(action.domain, str)
+            else (action.domain or [])
+        )
+        reports = advance_report | normal_report
+        sheets = self.env["hr.expense.sheet"].search(
+            domain + [("id", "in", reports.ids)]
+        )
+        self.assertEqual(sheets, advance_report)
