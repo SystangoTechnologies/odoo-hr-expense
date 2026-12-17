@@ -405,3 +405,41 @@ class TestHrExpensePettyCash(BaseCommon):
             tax_lines,
             "Petty cash entry should generate a tax line.",
         )
+
+    def test_petty_cash_field_draft_editable(self):
+        h = self.petty_cash_holder
+        with Form(self.exp_obj) as exp:
+            exp.employee_id = self.employee_1
+            exp.product_id = self.product
+            exp.payment_mode = "petty_cash"
+            exp.petty_cash_id = h
+        rec = exp.save()
+        self.assertEqual((rec.state, rec.petty_cash_id), ("draft", h))
+
+    def test_petty_cash_field_submitted_readonly(self):
+        h = self.petty_cash_holder
+        exp = self._create_expense(100.0, self.employee_1, "petty_cash", h)
+        exp.action_submit_expenses()
+        self.assertNotEqual(exp.state, "draft")
+        with Form(exp) as form, self.assertRaises(AssertionError):
+            form.petty_cash_id = self.petty_cash_holder_2
+
+    def test_expense_state_transitions(self):
+        inv = self._create_invoice(self.partner_1.id)
+        inv.is_petty_cash = True
+        inv._onchange_is_petty_cash()
+        inv.action_post()
+        h = self.petty_cash_holder
+        exp = self._create_expense(100.0, self.employee_1, "petty_cash", h)
+        sheet = self._create_expense_sheet(exp)
+        self.assertEqual(sheet.state, "draft")
+        sheet.action_submit_sheet()
+        self.assertEqual(sheet.state, "submit")
+        sheet.action_approve_expense_sheets()
+        if sheet.state == "approve":
+            sheet.action_sheet_move_post()
+        self.assertEqual(sheet.state, "post")
+
+    def test_field_readonly_logic(self):
+        arch = self.env.ref("hr_expense_petty_cash.hr_expense_view_form_inherit").arch
+        self.assertIn("state != 'draft'", arch)
